@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>JIRA Template Manager</title>
+    <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+    <div class="popup-container">
+        <header class="popup-header">
+            <div class="header-content">
+                <h1>📋 JIRA Templates</h1>
+                <span class="version">v1.0.0</span>
+            </div>
+        </header>
+        
+        <div class="popup-body">
+            <!-- Quick Stats -->
+            <div class="stats-section">
+                <div class="stat-card">
+                    <div class="stat-value" id="template-count">0</div>
+                    <div class="stat-label">Templates</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value" id="usage-count">0</div>
+                    <div class="stat-label">Used</div>
+                </div>
+            </div>
+            
+            <!-- Quick Actions -->
+            <div class="quick-actions">
+                <button id="create-template" class="action-btn primary">
+                    <span class="btn-icon">➕</span>
+                    Create Template
+                </button>
+                <button id="manage-templates" class="action-btn">
+                    <span class="btn-icon">⚙️</span>
+                    Manage
+                </button>
+            </div>
+            
+            <!-- Template List Preview -->
+            <div class="template-section">
+                <h2>Recent Templates</h2>
+                <div id="template-list" class="template-list">
+                    <div class="loading">Loading templates...</div>
+                </div>
+            </div>
+            
+            <!-- Template Editor (Hidden by default) -->
+            <div id="template-editor" class="template-editor" style="display: none;">
+                <h2 id="editor-title">Create New Template</h2>
+                <form id="template-form">
+                    <div class="form-group">
+                        <label for="template-name">Template Name</label>
+                        <input type="text" id="template-name" placeholder="e.g., Bug Report" required>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="template-category">Category</label>
+                        <select id="template-category">
+                            <option value="General">General</option>
+                            <option value="Development">Development</option>
+                            <option value="Testing">Testing</option>
+                            <option value="DevOps">DevOps</option>
+                            <option value="Product">Product</option>
+                            <option value="Support">Support</option>
+                        </select>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="template-content">
+                            Template Content
+                            <span class="help-text">Use - [ ] for checkboxes</span>
+                        </label>
+                        <textarea id="template-content" rows="10" placeholder="## Section Title&#10;- [ ] Checkbox item&#10;- [ ] Another item" required></textarea>
+                    </div>
+                    
+                    <div class="form-actions">
+                        <button type="button" id="cancel-edit" class="btn secondary">Cancel</button>
+                        <button type="submit" class="btn primary">Save Template</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+        
+        <footer class="popup-footer">
+            <a href="#" id="help-link">Help</a>
+            <span class="separator">•</span>
+            <a href="#" id="feedback-link">Feedback</a>
+            <span class="separator">•</span>
+            <a href="#" id="github-link">GitHub</a>
+        </footer>
+    </div>
+    
+    <script src="popup.js"></script>
+</body>
+</html>

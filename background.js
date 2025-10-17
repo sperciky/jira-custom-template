@@ -107,6 +107,30 @@ So that [benefit]
   }
 });
 
+
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    console.log('Message received:', request);
+  
+    switch (request.action) {
+      // ... existing cases ...
+  
+      case 'injectMarkdown':
+        chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+          if (tabs[0]?.id) {
+            chrome.tabs.sendMessage(tabs[0].id, {
+              action: 'injectMarkdown',
+              markdown: request.markdown
+            }, (response) => {
+              sendResponse(response);
+            });
+          }
+        });
+        return true;
+  
+      // keep your other cases like getTemplates, saveTemplate, etc.
+    }
+  });
+
 // Handle messages from content scripts
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   console.log('Message received:', request);
@@ -157,7 +181,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       break;
       
     default:
-      console.warn('Unknown action:', request.action);
+     // console.warn('Unknown action:', request.action);
   }
 });
 
@@ -174,24 +198,97 @@ chrome.storage.onChanged.addListener((changes, namespace) => {
 
 // Handle tab updates to reinject content script if needed
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  console.log('Tab updated:', tabId, changeInfo, tab.url);
+  
   if (changeInfo.status === 'complete' && tab.url) {
-    // Check if it's a JIRA URL
-    if (tab.url.includes('atlassian.net') || tab.url.includes('jira.com')) {
+    // More flexible JIRA URL detection
+    const jiraPatterns = [
+      'atlassian.net',
+      'jira.com',
+      'jira.',
+      '/jira/',
+      ':8080',  // Common JIRA Server port
+      ':8443',  // Common JIRA Server HTTPS port
+    ];
+    
+    const isJiraUrl = jiraPatterns.some(pattern => tab.url.includes(pattern));
+    
+    if (isJiraUrl) {
+      console.log('JIRA URL detected:', tab.url);
+      
       // Send a message to check if content script is loaded
       chrome.tabs.sendMessage(tabId, { action: 'ping' }, (response) => {
         if (chrome.runtime.lastError) {
           // Content script not loaded, inject it
-          console.log('Injecting content script into tab:', tabId);
-          chrome.scripting.executeScript({
-            target: { tabId: tabId },
-            files: ['content.js']
-          });
-          chrome.scripting.insertCSS({
-            target: { tabId: tabId },
-            files: ['styles.css']
-          });
+          console.log('Content script not responding, injecting into tab:', tabId);
+          console.log('Error was:', chrome.runtime.lastError.message);
+          
+          // Check if scripting API is available
+          if (chrome.scripting && chrome.scripting.executeScript) {
+            chrome.scripting.executeScript({
+              target: { tabId: tabId },
+              files: ['content.js']
+            }).then(() => {
+              console.log('Content script injected successfully');
+            }).catch(err => {
+              console.error('Failed to inject content script:', err);
+            });
+            
+            chrome.scripting.insertCSS({
+              target: { tabId: tabId },
+              files: ['styles.css']
+            }).then(() => {
+              console.log('Styles injected successfully');
+            }).catch(err => {
+              console.error('Failed to inject styles:', err);
+            });
+          } else {
+            console.error('chrome.scripting API not available. Please check manifest permissions.');
+            // Fallback to older API if available (for older Chrome versions)
+            if (chrome.tabs.executeScript) {
+              chrome.tabs.executeScript(tabId, { file: 'content.js' }, () => {
+                if (chrome.runtime.lastError) {
+                  console.error('Fallback injection failed:', chrome.runtime.lastError);
+                } else {
+                  console.log('Content script injected via fallback method');
+                }
+              });
+              chrome.tabs.insertCSS(tabId, { file: 'styles.css' });
+            }
+          }
+        } else {
+          console.log('Content script already loaded in tab:', tabId);
         }
       });
+    } else {
+      console.log('Not a JIRA URL, skipping:', tab.url);
     }
+  }
+});
+
+// Add manual injection command for debugging
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.action === 'forceInject') {
+    chrome.tabs.query({active: true, currentWindow: true}, (tabs) => {
+      if (tabs[0]) {
+        // Check if scripting API is available
+        if (chrome.scripting && chrome.scripting.executeScript) {
+          chrome.scripting.executeScript({
+            target: { tabId: tabs[0].id },
+            files: ['content.js']
+          }).then(() => {
+            console.log('Force injected content script');
+            sendResponse({success: true});
+          }).catch(err => {
+            console.error('Force injection failed:', err);
+            sendResponse({success: false, error: err.message});
+          });
+        } else {
+          console.error('chrome.scripting API not available');
+          sendResponse({success: false, error: 'Scripting API not available'});
+        }
+      }
+    });
+    return true;
   }
 });

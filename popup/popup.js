@@ -42,6 +42,56 @@ document.addEventListener('DOMContentLoaded', () => {
         chrome.tabs.create({ url: 'https://github.com/your-repo/jira-template-manager' });
     });
     
+    // Debug inject button
+    document.getElementById('debug-inject').addEventListener('click', (e) => {
+        e.preventDefault();
+        console.log('Force injecting content script...');
+        
+        // Get active tab
+        chrome.tabs.query({active: true, currentWindow: true}, (tabs) => {
+            if (tabs[0]) {
+                console.log('Injecting into tab:', tabs[0].url);
+                
+                // Check if scripting API is available
+                if (chrome.scripting && chrome.scripting.executeScript) {
+                    // Try to inject content script using Manifest V3 API
+                    chrome.scripting.executeScript({
+                        target: { tabId: tabs[0].id },
+                        files: ['content.js']
+                    }).then(() => {
+                        showMessage('Content script injected! Check the page.', 'success');
+                        
+                        // Also inject styles
+                        chrome.scripting.insertCSS({
+                            target: { tabId: tabs[0].id },
+                            files: ['styles.css']
+                        });
+                    }).catch(err => {
+                        console.error('Injection failed:', err);
+                        showMessage(`Failed: ${err.message}`, 'error');
+                    });
+                } else if (chrome.tabs.executeScript) {
+                    // Fallback to Manifest V2 API
+                    console.log('Using fallback injection method');
+                    chrome.tabs.executeScript(tabs[0].id, {
+                        file: 'content.js'
+                    }, (result) => {
+                        if (chrome.runtime.lastError) {
+                            console.error('Fallback injection failed:', chrome.runtime.lastError);
+                            showMessage(`Failed: ${chrome.runtime.lastError.message}`, 'error');
+                        } else {
+                            showMessage('Content script injected via fallback!', 'success');
+                            chrome.tabs.insertCSS(tabs[0].id, { file: 'styles.css' });
+                        }
+                    });
+                } else {
+                    console.error('No injection API available');
+                    showMessage('Cannot inject - missing permissions', 'error');
+                }
+            }
+        });
+    });
+    
     // Functions
     function loadTemplates() {
         chrome.storage.sync.get(['templates'], (result) => {

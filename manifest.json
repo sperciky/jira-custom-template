@@ -5,12 +5,13 @@
     "description": "Create and manage JIRA issue templates with checkboxes",
     "permissions": [
       "storage",
-      "activeTab"
+      "activeTab",
+      "scripting",
+      "tabs"
     ],
     "host_permissions": [
       "https://*.atlassian.net/*",
-      "https://*.jira.com/*"
-    ],
+      "https://*.jira.com/*"    ],
     "background": {
       "service_worker": "background.js"
     },
@@ -22,7 +23,8 @@
         ],
         "js": ["content.js"],
         "css": ["styles.css"],
-        "run_at": "document_idle"
+        "run_at": "document_idle",
+        "all_frames": false
       }
     ],
     "action": {

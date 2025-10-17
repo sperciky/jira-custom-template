@@ -1,323 +1,310 @@
-console.log('🎯 JIRA Template Extension loaded successfully!');
+console.log('🚀🚀🚀 JIRA Template Extension - CONTENT SCRIPT STARTING 🚀🚀🚀');
+console.log('Current URL:', window.location.href);
+console.log('Current Domain:', window.location.hostname);
+console.log('Current Path:', window.location.pathname);
+console.log('Page Title:', document.title);
 
-// Configuration
-const CONFIG = {
-  RETRY_DELAY: 100,
-  MAX_RETRIES: 50,
-  TEMPLATE_BTN_ID: 'jira-template-btn',
-  MODAL_ID: 'jira-template-modal'
+// --------------------------
+// Debugging helper
+// --------------------------
+const DEBUG = {
+    enabled: true,
+    startTime: Date.now(),
+    log: function(message, data = null) {
+        if (!this.enabled) return;
+        const elapsed = Date.now() - this.startTime;
+        const prefix = `[JIRA-TEMPLATES ${elapsed}ms]`;
+        if (data) console.log(`${prefix} ${message}`, data);
+        else console.log(`${prefix} ${message}`);
+    },
+    error: function(message, error) {
+        console.error(`[JIRA-TEMPLATES ERROR] ${message}`, error);
+    }
 };
 
-// State management
+// --------------------------
+// Config and State
+// --------------------------
+const CONFIG = { TEMPLATE_BTN_ID: 'jira-template-btn', MODAL_ID: 'jira-template-modal' };
 let isInitialized = false;
-let currentContext = null;
 
-// Utility: Wait for element to appear in DOM
+// --------------------------
+// Templates with sections
+// --------------------------
+const TEMPLATES = {
+    template1: {
+        title: "Error Diagnose of an error",
+        sections: [
+            { header: "", tasks: ["Include a brief description of the error"] },
+            { header: "Development Phase", tasks: ["Product manager / team contacted (include name or channel)", "Forwarded to Development (PASTE DEVELOPMENT Jira TASK here)", "Developers let us know about finished development"] },
+            { header: "Implementation & Testing", tasks: ["GTM check of implementation", "Returned to Developers for update (if needed)", "Confirmed implementation to developers", "Error solved"] }
+        ]
+    },
+    template2: {
+        title: "New Measurement Request",
+        sections: [
+            { header: "Project Management & Planning", tasks: ["Obtained information from product manager", "Clarified the deadline", "Created Datalayer.push specification (include link to CODA)"] },
+            { header: "Development Phase", tasks: ["Forwarded to Development (PASTE DEVELOPMENT Jira TASK here)", "Developers let us know about finished development"] },
+            { header: "Implementation & Testing", tasks: ["GTM Implementation created", "GTM check of implementation", "Returned to Developers for update (if needed)", "Confirmed implementation to developers"] },
+            { header: "Release", tasks: ["GTM Measurement Released to production"] }
+        ]
+    },
+    template3: {
+        title: "Empty Template",
+        sections: [
+            { header: "Project Management & Planning", tasks: ["Obtained information from product manager (team leader)", "Clarified the deadline", "Created Datalayer.push specification (include link to CODA specification)"] },
+            { header: "Development Phase", tasks: ["Forwarded to Development (PASTE DEVELOPMENT Jira TASK here)", "Developers let us know about finished development"] },
+            { header: "Implementation & Testing", tasks: ["GTM Implementation created", "GTM check of implementation", "Returned to Developers for update (if needed), describe the error", "Confirmed implementation to developers"] },
+            { header: "Release", tasks: ["GTM Measurement Released to production"] }
+        ]
+    }
+};
+
+// --------------------------
+// Utility: Wait for element
+// --------------------------
 function waitForElement(selector, timeout = 10000) {
-  return new Promise((resolve, reject) => {
-    const startTime = Date.now();
-    
-    const checkElement = () => {
-      const element = document.querySelector(selector);
-      if (element) {
-        console.log(`✅ Found element: ${selector}`);
-        resolve(element);
-      } else if (Date.now() - startTime > timeout) {
-        console.warn(`⏱️ Timeout waiting for: ${selector}`);
-        reject(new Error(`Element ${selector} not found after ${timeout}ms`));
-      } else {
-        setTimeout(checkElement, CONFIG.RETRY_DELAY);
-      }
-    };
-    
-    checkElement();
-  });
-}
-
-// Detect JIRA context (create issue, edit issue, view issue)
-function detectJiraContext() {
-  const url = window.location.href;
-  const pathname = window.location.pathname;
-  
-  // Check different JIRA contexts
-  const contexts = {
-    createIssue: {
-      check: () => {
-        return url.includes('/create') || 
-               document.querySelector('[data-testid="issue-create.ui.modal"]') ||
-               document.querySelector('[data-testid="issue-create.modal.create-form"]') ||
-               document.querySelector('#create-issue-dialog') ||
-               pathname.includes('/secure/CreateIssue');
-      },
-      name: 'CREATE_ISSUE'
-    },
-    viewIssue: {
-      check: () => {
-        return pathname.includes('/browse/') ||
-               document.querySelector('[data-testid="issue.views.issue-base.foundation.summary.heading"]');
-      },
-      name: 'VIEW_ISSUE'
-    },
-    editIssue: {
-      check: () => {
-        return url.includes('/edit') ||
-               document.querySelector('[data-testid="issue-edit.ui.modal"]');
-      },
-      name: 'EDIT_ISSUE'
-    }
-  };
-  
-  for (const [key, context] of Object.entries(contexts)) {
-    if (context.check()) {
-      console.log(`📍 Context detected: ${context.name}`);
-      return context.name;
-    }
-  }
-  
-  return null;
-}
-
-// Initialize extension based on context
-async function initializeExtension() {
-  if (isInitialized) {
-    console.log('🔄 Extension already initialized');
-    return;
-  }
-  
-  const context = detectJiraContext();
-  if (!context) {
-    console.log('⏸️ Not in a relevant JIRA context');
-    return;
-  }
-  
-  currentContext = context;
-  console.log(`🚀 Initializing extension for context: ${context}`);
-  
-  // Context-specific initialization
-  switch (context) {
-    case 'CREATE_ISSUE':
-    case 'EDIT_ISSUE':
-      await injectTemplateButton();
-      break;
-    case 'VIEW_ISSUE':
-      await initializeCheckboxTracker();
-      break;
-    default:
-      console.log('No specific initialization for this context');
-  }
-  
-  isInitialized = true;
-}
-
-// Inject template button for create/edit contexts
-async function injectTemplateButton() {
-  try {
-    // Check if button already exists
-    if (document.getElementById(CONFIG.TEMPLATE_BTN_ID)) {
-      console.log('Template button already exists');
-      return;
-    }
-    
-    // Wait for description field to ensure page is loaded
-    const descFieldSelectors = [
-      '[name="description"]',
-      '[data-testid="issue.fields.description"]',
-      '#description-wiki-edit',
-      '[data-field-id="description"]'
-    ];
-    
-    let descriptionField = null;
-    for (const selector of descFieldSelectors) {
-      try {
-        descriptionField = await waitForElement(selector, 3000);
-        if (descriptionField) break;
-      } catch (e) {
-        // Try next selector
-      }
-    }
-    
-    if (!descriptionField) {
-      console.warn('Description field not found, placing button anyway');
-    }
-    
-    // Create floating template button
-    const templateBtn = document.createElement('button');
-    templateBtn.id = CONFIG.TEMPLATE_BTN_ID;
-    templateBtn.innerHTML = `
-      <span style="margin-right: 5px;">📋</span>
-      Templates
-    `;
-    templateBtn.className = 'jira-template-btn';
-    templateBtn.setAttribute('title', 'Insert template');
-    
-    // Add click handler
-    templateBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      openTemplateSelector();
+    DEBUG.log(`⏳ Waiting for element: ${selector}`);
+    return new Promise((resolve, reject) => {
+        const startTime = Date.now();
+        const check = () => {
+            const el = document.querySelector(selector);
+            if (el) resolve(el);
+            else if (Date.now() - startTime > timeout) reject(new Error(`Timeout waiting for ${selector}`));
+            else setTimeout(check, 100);
+        };
+        check();
     });
-    
-    // Append to body for floating position
-    document.body.appendChild(templateBtn);
-    
-    console.log('✅ Template button injected successfully');
-  } catch (error) {
-    console.error('❌ Failed to inject template button:', error);
-  }
 }
 
-// Initialize checkbox tracker for view context
-async function initializeCheckboxTracker() {
-  console.log('📝 Initializing checkbox tracker...');
-  // This will be implemented in Phase 6
+// --------------------------
+// Insert template sections
+// --------------------------
+// --------------------------
+// Insert template sections with proper headers
+// --------------------------
+function insertTemplate(template) {
+    const editor = document.querySelector('#ak-editor-textarea');
+    if (!editor) return DEBUG.error('Editor not found, template not inserted.');
+
+    template.sections.forEach(section => {
+        if (section.header) {
+            const headerNode = document.createElement('h3'); // Changed from <div> to <h3>
+            headerNode.style.marginTop = '12px';
+            headerNode.style.marginBottom = '4px';
+            headerNode.textContent = section.header;
+            editor.appendChild(headerNode);
+        }
+
+        section.tasks.forEach(task => {
+            const container = document.createElement('div');
+            container.setAttribute('data-node-type', 'actionList');
+            container.style.listStyle = 'none';
+            container.style.paddingLeft = '0';
+
+            const item = document.createElement('div');
+            item.setAttribute('data-node-type', 'taskItem');
+            item.setAttribute('data-task-state', 'TODO');
+            item.innerHTML = `
+                <span contenteditable="false" class="task-item-checkbox-wrap">
+                    <input type="checkbox"/>
+                </span>
+                <div data-component="content">
+                    <div class="task-item">${task}</div>
+                </div>
+            `;
+            container.appendChild(item);
+            editor.appendChild(container);
+        });
+    });
+
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    editor.dispatchEvent(new Event('change', { bubbles: true }));
+    editor.dispatchEvent(new Event('blur', { bubbles: true }));
+    DEBUG.log('✅ Template inserted with headers', template.title);
 }
 
-// Open template selector modal
-function openTemplateSelector() {
-  console.log('🔓 Opening template selector...');
-  
-  // Check if modal already exists
-  if (document.getElementById(CONFIG.MODAL_ID)) {
-    document.getElementById(CONFIG.MODAL_ID).style.display = 'flex';
-    return;
-  }
-  
-  // Create modal (basic version for now)
-  const modal = document.createElement('div');
-  modal.id = CONFIG.MODAL_ID;
-  modal.className = 'jtm-modal';
-  modal.innerHTML = `
-    <div class="jtm-modal-content">
-      <div class="jtm-modal-header">
-        <h2>Select Template</h2>
-        <button class="jtm-close-btn">&times;</button>
-      </div>
-      <div class="jtm-modal-body">
-        <p>Template selector will be implemented in Phase 4</p>
-        <div class="template-placeholder">
-          <h3>Sample Template:</h3>
-          <pre>## Bug Report
-- [ ] Steps to reproduce documented
-- [ ] Expected behavior described
-- [ ] Actual behavior described
-- [ ] Screenshots attached
-- [ ] Environment details provided</pre>
+
+// --------------------------
+// Fallback for classic textarea
+// --------------------------
+function insertTemplateFallback(template) {
+    const fallbackSelectors = [
+        '[name="description"]', '#description', 'textarea[aria-label*="Description"]',
+        '.aui-field-wikiedit', '[data-testid="issue.fields.description"]'
+    ];
+    let applied = false;
+
+    const textValue = template.sections.map(s => {
+        let sectionText = s.header ? `${s.header}:\n` : '';
+        sectionText += s.tasks.map(t => `- [ ] ${t}`).join('\n');
+        return sectionText;
+    }).join('\n\n');
+
+    for (const sel of fallbackSelectors) {
+        const field = document.querySelector(sel);
+        if (field) {
+            field.value = textValue;
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+            field.dispatchEvent(new Event('change', { bubbles: true }));
+            DEBUG.log(`✅ Template applied to fallback field: ${sel}`);
+            applied = true;
+            break;
+        }
+    }
+    if (!applied) DEBUG.log('❌ No suitable editor field found for template');
+}
+
+// --------------------------
+// Apply template (editor or fallback)
+function applyTemplate(key) {
+    const template = TEMPLATES[key];
+    if (!template) return DEBUG.error(`Template key "${key}" not found.`);
+
+    const editorSelector = '#ak-editor-textarea, [data-testid="ak-editor-textarea"]';
+    const editor = document.querySelector(editorSelector);
+    if (editor) insertTemplate(template);
+    else insertTemplateFallback(template);
+}
+function prefillSummary(templateType) {
+    const summaryField = document.querySelector('#summary-field, input[name="summary"]');
+    if (!summaryField) return DEBUG.error('Summary field not found');
+
+    let summaryText = '';
+    switch(templateType) {
+        case 'template1':
+            summaryText = 'Opravit mereni';
+            break;
+        case 'template2':
+            summaryText = 'Nove mereni';
+            break;
+        case 'template3':
+            summaryText = 'Zmena v mereni';
+            break;
+    }
+
+    summaryField.value = summaryText;
+    summaryField.dispatchEvent(new Event('input', { bubbles: true }));
+    summaryField.dispatchEvent(new Event('change', { bubbles: true }));
+    DEBUG.log(`✅ Summary prefilled: ${summaryText}`);
+}
+
+// --------------------------
+// Show template modal with 3 buttons
+function showTemplateModal() {
+    if (document.getElementById(CONFIG.MODAL_ID)) {
+        document.getElementById(CONFIG.MODAL_ID).style.display = 'flex';
+        return;
+    }
+
+    const modal = document.createElement('div');
+    modal.id = CONFIG.MODAL_ID;
+    modal.style.cssText = `
+        display: flex; position: fixed; top:0; left:0; right:0; bottom:0;
+        background-color: rgba(0,0,0,0.5); align-items:center; justify-content:center; z-index:999999;
+    `;
+
+    modal.innerHTML = `
+        <div style="background:white; border-radius:12px; padding:20px; width:450px; max-height:80vh; overflow:auto; display:flex; flex-direction:column; gap:10px;">
+            <h2>Insert Template</h2>
+            <button data-template="template1">Template 1 - Error Diagnose</button>
+            <button data-template="template2">Template 2 - New Measurement Request</button>
+            <button data-template="template3">Template 3 - Update Template</button>
+            <button id="jira-modal-close" style="margin-top:20px;">Cancel</button>
         </div>
-      </div>
-      <div class="jtm-modal-footer">
-        <button class="jtm-btn-cancel">Cancel</button>
-        <button class="jtm-btn-apply">Apply Template</button>
-      </div>
-    </div>
-  `;
-  
-  document.body.appendChild(modal);
-  
-  // Add event handlers
-  modal.querySelector('.jtm-close-btn').addEventListener('click', closeTemplateSelector);
-  modal.querySelector('.jtm-btn-cancel').addEventListener('click', closeTemplateSelector);
-  modal.querySelector('.jtm-btn-apply').addEventListener('click', () => {
-    applyBasicTemplate();
-    closeTemplateSelector();
-  });
-  
-  // Show modal
-  modal.style.display = 'flex';
+    `;
+
+    document.body.appendChild(modal);
+
+    modal.querySelectorAll('button[data-template]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const key = btn.getAttribute('data-template');
+            applyTemplate(key);
+            closeTemplateModal();
+        });
+    });
+
+    modal.querySelector('#jira-modal-close').addEventListener('click', closeTemplateModal);
 }
 
-// Close template selector
-function closeTemplateSelector() {
-  const modal = document.getElementById(CONFIG.MODAL_ID);
-  if (modal) {
-    modal.style.display = 'none';
-  }
+// --------------------------
+// Close modal
+function closeTemplateModal() {
+    const modal = document.getElementById(CONFIG.MODAL_ID);
+    if (modal) modal.style.display = 'none';
 }
 
-// Apply basic template (temporary implementation)
-function applyBasicTemplate() {
-  const template = `## Bug Report
+// --------------------------
+// Inject floating button
+function injectTemplateButton() {
+    if (document.getElementById(CONFIG.TEMPLATE_BTN_ID)) return;
 
-### Description
-[Describe the bug here]
-
-### Steps to Reproduce
-- [ ] Step 1
-- [ ] Step 2
-- [ ] Step 3
-
-### Expected Behavior
-- [ ] What should happen
-
-### Actual Behavior  
-- [ ] What actually happens
-
-### Environment
-- [ ] Browser: 
-- [ ] OS: 
-- [ ] JIRA Version: 
-
-### Additional Context
-- [ ] Screenshots attached
-- [ ] Console errors documented`;
-
-  // Find description field
-  const selectors = [
-    '[name="description"]',
-    '[data-testid="issue.fields.description"]',
-    '#description-wiki-edit',
-    '#description'
-  ];
-  
-  for (const selector of selectors) {
-    const field = document.querySelector(selector);
-    if (field) {
-      field.value = template;
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-      field.dispatchEvent(new Event('change', { bubbles: true }));
-      console.log('✅ Template applied successfully');
-      return;
-    }
-  }
-  
-  console.warn('⚠️ Could not find description field');
+    const btn = document.createElement('button');
+    btn.id = CONFIG.TEMPLATE_BTN_ID;
+    btn.innerHTML = `📋 Templates`;
+    btn.style.cssText = `
+        position: fixed; bottom: 30px; right: 30px; z-index: 999999;
+        padding: 12px 20px; background: #667eea; color: white;
+        border: none; border-radius: 50px; cursor: pointer; font-size: 14px;
+    `;
+    btn.addEventListener('click', () => {
+        DEBUG.log('Template button clicked');
+        showTemplateModal();
+    });
+    document.body.appendChild(btn);
+    DEBUG.log('✅ Template button injected');
 }
 
-// Monitor for URL changes (JIRA is a single-page application)
+// --------------------------
+// Initialize
+function initializeExtension() {
+    if (isInitialized) return;
+    DEBUG.log('🚀 Initializing extension...');
+    injectTemplateButton();
+    isInitialized = true;
+}
+
+// --------------------------
+// URL change detection
 let lastUrl = location.href;
-const urlObserver = new MutationObserver(() => {
-  const url = location.href;
-  if (url !== lastUrl) {
-    lastUrl = url;
-    console.log('📍 URL changed:', url);
-    isInitialized = false;
-    
-    // Remove existing button if present
-    const existingBtn = document.getElementById(CONFIG.TEMPLATE_BTN_ID);
-    if (existingBtn) {
-      existingBtn.remove();
+const observer = new MutationObserver(() => {
+    if (location.href !== lastUrl) {
+        lastUrl = location.href;
+        isInitialized = false;
+        setTimeout(initializeExtension, 500);
     }
-    
-    // Reinitialize for new context
+});
+observer.observe(document, { subtree: true, childList: true });
+
+// --------------------------
+// Run
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initializeExtension);
+} else {
     setTimeout(initializeExtension, 500);
-  }
+}
+
+// --------------------------
+// Keyboard shortcut: Ctrl+Shift+T opens modal
+document.addEventListener('keydown', e => {
+    if (e.ctrlKey && e.shiftKey && e.key.toUpperCase() === 'T') {
+        DEBUG.log('⌨️ Ctrl+Shift+T pressed — opening template modal');
+        showTemplateModal();
+    }
 });
 
-// Start observing URL changes
-urlObserver.observe(document, { subtree: true, childList: true });
-
-// Initialize on page load
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', initializeExtension);
-} else {
-  // Page already loaded
-  setTimeout(initializeExtension, 500);
-}
-
-// Also check periodically for dynamic content
-setInterval(() => {
-  if (!isInitialized) {
-    initializeExtension();
-  }
-}, 2000);
-
-console.log('📦 JIRA Template Extension content script loaded');
+// --------------------------
+// Message listener
+chrome.runtime.onMessage.addListener((req, sender, sendResponse) => {
+    DEBUG.log('📨 Message received:', req);
+    if (req.action === 'forceInit') {
+        initializeExtension();
+        sendResponse({ status: 'initializing' });
+        return true;
+    }
+    if (req.action === 'applyTemplate' && req.templateKey) {
+        applyTemplate(req.templateKey);
+        sendResponse({ status: 'template applied' });
+        return true;
+    }
+});

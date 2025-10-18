@@ -1,4 +1,18 @@
 
+// Debug helper
+const DEBUG = {
+    enabled: true,
+    log: function(message, data = null) {
+        if (!this.enabled) return;
+        const prefix = '[JIRA-TEMPLATES-LEGACY]';
+        if (data) console.log(`${prefix} ${message}`, data);
+        else console.log(`${prefix} ${message}`);
+    },
+    error: function(message, error) {
+        console.error(`[JIRA-TEMPLATES-LEGACY ERROR] ${message}`, error);
+    }
+};
+
 // --------------------------
 // Config and State
 // --------------------------

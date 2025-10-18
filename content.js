@@ -1,12 +1,15 @@
-console.log('🚀🚀🚀 JIRA Template Extension - CONTENT SCRIPT STARTING 🚀🚀🚀');
-console.log('Current URL:', window.location.href);
-console.log('Current Domain:', window.location.hostname);
-console.log('Current Path:', window.location.pathname);
-console.log('Page Title:', document.title);
+console.log('🚀 JIRA Template Extension - CONTENT SCRIPT STARTING 🚀');
 
-// --------------------------
+// Check if running in extension context
+if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.id) {
+    console.error('❌ JIRA Template Extension: Not running in proper extension context');
+    // Try to reinject if we're in a JIRA page
+    if (window.location.href.includes('atlassian.net') || window.location.href.includes('jira')) {
+        console.log('📌 Attempting to reconnect to extension...');
+    }
+}
+
 // Debug helper
-// --------------------------
 const DEBUG = {
     enabled: true,
     startTime: Date.now(),
@@ -22,253 +25,600 @@ const DEBUG = {
     }
 };
 
-// --------------------------
 // Config & State
-// --------------------------
-const CONFIG = { TEMPLATE_BTN_ID: 'jira-template-btn', MODAL_ID: 'jira-template-modal' };
+const CONFIG = { 
+    TEMPLATE_BTN_ID: 'jira-template-btn', 
+    MODAL_ID: 'jira-template-modal' 
+};
 let isInitialized = false;
 
-// --------------------------
-// Templates
-// --------------------------
-const TEMPLATES = {
-    template1: {
-        title: "Error Diagnose of an error",
-        sections: [
-            { header: "", tasks: ["Include a brief description of the error"] },
-            { header: "Development Phase", tasks: ["Product manager / team contacted (include name or channel)", "Forwarded to Development (PASTE DEVELOPMENT Jira TASK here)", "Developers let us know about finished development"] },
-            { header: "Implementation & Testing", tasks: ["GTM check of implementation", "Returned to Developers for update (if needed)", "Confirmed implementation to developers", "Error solved"] }
-        ]
-    },
-    template2: {
-        title: "New Measurement Request",
-        sections: [
-            { header: "Project Management & Planning", tasks: ["Obtained information from product manager", "Clarified the deadline", "Created Datalayer.push specification (include link to CODA)"] },
-            { header: "Development Phase", tasks: ["Forwarded to Development (PASTE DEVELOPMENT Jira TASK here)", "Developers let us know about finished development"] },
-            { header: "Implementation & Testing", tasks: ["GTM Implementation created", "GTM check of implementation", "Returned to Developers for update (if needed)", "Confirmed implementation to developers"] },
-            { header: "Release", tasks: ["GTM Measurement Released to production"] }
-        ]
-    },
-    template3: {
-        title: "Update Template",
-        sections: [
-            { header: "Project Management & Planning", tasks: ["Obtained information from product manager (team leader)", "Clarified the deadline", "Created Datalayer.push specification (include link to CODA specification)"] },
-            { header: "Development Phase", tasks: ["Forwarded to Development (PASTE DEVELOPMENT Jira TASK here)", "Developers let us know about finished development"] },
-            { header: "Implementation & Testing", tasks: ["GTM Implementation created", "GTM check of implementation", "Returned to Developers for update (if needed), describe the error", "Confirmed implementation to developers"] },
-            { header: "Release", tasks: ["GTM Measurement Released to production"] }
-        ]
-    }
-};
-
-// --------------------------
-// Wait for element
-// --------------------------
-function waitForElement(selector, timeout = 10000) {
-    DEBUG.log(`⏳ Waiting for element: ${selector}`);
-    return new Promise((resolve, reject) => {
-        const startTime = Date.now();
-        const check = () => {
-            const el = document.querySelector(selector);
-            if (el) resolve(el);
-            else if (Date.now() - startTime > timeout) reject(new Error(`Timeout waiting for ${selector}`));
-            else setTimeout(check, 100);
-        };
-        check();
+// Parse template content to sections
+function parseTemplateContent(content) {
+    const lines = content.split('\n');
+    const sections = [];
+    let currentSection = { header: '', tasks: [] };
+    
+    lines.forEach(line => {
+        const trimmed = line.trim();
+        
+        // Check if it's a header (starts with ## or #)
+        if (trimmed.match(/^#{1,3}\s*/)) {
+            // Save previous section if it has content
+            if (currentSection.tasks.length > 0 || currentSection.header) {
+                sections.push(currentSection);
+            }
+            // Start new section
+            currentSection = {
+                header: trimmed.replace(/^#{1,3}\s*/, '').trim(),
+                tasks: []
+            };
+        }
+        // Check if it's a checkbox item with or without spaces: - [] or - [ ]
+        else if (trimmed.match(/^-\s*\[\s*\]/)) {
+            const task = trimmed.replace(/^-\s*\[\s*\]\s*/, '').trim();
+            if (task) {
+                currentSection.tasks.push(task);
+            }
+        }
+        // Regular text line (add as task if non-empty and starts with -)
+        else if (trimmed && trimmed.startsWith('-')) {
+            const task = trimmed.replace(/^-\s*/, '').trim();
+            if (task) {
+                currentSection.tasks.push(task);
+            }
+        }
+        // Non-empty line that's not a header or list item - add to current section
+        else if (trimmed && currentSection) {
+            currentSection.tasks.push(trimmed);
+        }
     });
+    
+    // Add the last section
+    if (currentSection.tasks.length > 0 || currentSection.header) {
+        sections.push(currentSection);
+    }
+    
+    // If no sections were parsed, create one from all lines
+    if (sections.length === 0 && content.trim()) {
+        sections.push({
+            header: '',
+            tasks: lines.filter(l => l.trim()).map(l => l.trim())
+        });
+    }
+    
+    DEBUG.log('Parsed sections:', sections);
+    return sections;
 }
 
-// --------------------------
 // Insert template into Atlaskit editor
-// --------------------------
-function insertTemplate(template) {
-    const editor = document.querySelector('#ak-editor-textarea');
-    if (!editor) return insertTemplateFallback(template);
+function insertTemplate(sections) {
+    const editor = document.querySelector('#ak-editor-textarea, [data-testid="ak-editor-textarea"]');
+    if (!editor) {
+        DEBUG.log('Atlaskit editor not found, using fallback');
+        return insertTemplateFallback(sections);
+    }
 
-    template.sections.forEach(section => {
+    DEBUG.log('Inserting into Atlaskit editor');
+
+    // Clear existing content
+    editor.innerHTML = '';
+
+    sections.forEach((section, sectionIndex) => {
+        // Add header if present
         if (section.header) {
             const headerNode = document.createElement('h3');
-            headerNode.style.marginTop = '12px';
-            headerNode.style.marginBottom = '4px';
+            headerNode.style.cssText = 'margin-top: 16px; margin-bottom: 8px; font-weight: 600;';
             headerNode.textContent = section.header;
             editor.appendChild(headerNode);
         }
-    
-        // Create one container per section
-        const container = document.createElement('div');
-        container.setAttribute('data-node-type', 'actionList');
-        container.style.listStyle = 'none';
-        container.style.paddingLeft = '0';
-    
-        section.tasks.forEach(task => {
-            const item = document.createElement('div');
-            item.setAttribute('data-node-type', 'taskItem');
-            item.setAttribute('data-task-state', 'TODO');
-            item.innerHTML = `
-                <span contenteditable="false" class="task-item-checkbox-wrap">
-                    <input type="checkbox"/>
-                </span>
-                <div data-component="content">
-                    <div class="task-item">${task}</div>
-                </div>
-            `;
-            container.appendChild(item);
-        });
-    
-        // Append the section container once
-        editor.appendChild(container);
-    });
-    
 
+        // Create task list container for this section - using actionList like in legacy version
+        if (section.tasks.length > 0) {
+            const container = document.createElement('div');
+            container.setAttribute('data-node-type', 'actionList');
+            container.style.listStyle = 'none';
+            container.style.paddingLeft = '0';
+
+            section.tasks.forEach((task, taskIndex) => {
+                const item = document.createElement('div');
+                item.setAttribute('data-node-type', 'taskItem');
+                item.setAttribute('data-task-state', 'TODO');
+
+                // Create the checkbox wrapper - matching legacy structure
+                const checkboxWrap = document.createElement('span');
+                checkboxWrap.setAttribute('contenteditable', 'false');
+                checkboxWrap.className = 'task-item-checkbox-wrap';
+
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+
+                checkboxWrap.appendChild(checkbox);
+
+                // Create task content wrapper
+                const contentWrapper = document.createElement('div');
+                contentWrapper.setAttribute('data-component', 'content');
+
+                const taskDiv = document.createElement('div');
+                taskDiv.className = 'task-item';
+                taskDiv.textContent = task;
+
+                contentWrapper.appendChild(taskDiv);
+
+                // Build the complete item structure
+                item.appendChild(checkboxWrap);
+                item.appendChild(contentWrapper);
+                container.appendChild(item);
+            });
+
+            editor.appendChild(container);
+        }
+    });
+
+    // Trigger events to notify JIRA
     editor.dispatchEvent(new Event('input', { bubbles: true }));
     editor.dispatchEvent(new Event('change', { bubbles: true }));
     editor.dispatchEvent(new Event('blur', { bubbles: true }));
-    DEBUG.log('✅ Template inserted with headers', template.title);
+    editor.focus();
+
+    DEBUG.log('✅ Template inserted into Atlaskit editor');
 }
 
-// --------------------------
-// Fallback for classic textarea
-// --------------------------
-function insertTemplateFallback(template) {
+// Fallback for classic textarea or when Atlaskit doesn't work properly
+function insertTemplateFallback(sections) {
+    DEBUG.log('Using fallback insertion method');
+    
     const fallbackSelectors = [
-        '[name="description"]', '#description', 'textarea[aria-label*="Description"]',
-        '.aui-field-wikiedit', '[data-testid="issue.fields.description"]'
+        '[name="description"]', 
+        '#description', 
+        'textarea[aria-label*="Description"]',
+        '.aui-field-wikiedit', 
+        '[data-testid="issue.fields.description"]',
+        'textarea'
     ];
-    let applied = false;
 
-    const textValue = template.sections.map(s => {
-        let sectionText = s.header ? `${s.header}:\n` : '';
-        sectionText += s.tasks.map(t => `- [ ] ${t}`).join('\n');
+    // Build markdown-style text
+    const textValue = sections.map(s => {
+        let sectionText = '';
+        if (s.header) {
+            sectionText = `h3. ${s.header}\n\n`;
+        }
+        if (s.tasks.length > 0) {
+            sectionText += s.tasks.map(t => `* [ ] ${t}`).join('\n');
+        }
         return sectionText;
     }).join('\n\n');
 
+    DEBUG.log('Fallback text to insert:', textValue.substring(0, 100) + '...');
+
+    // Try to find and fill textarea
     for (const sel of fallbackSelectors) {
         const field = document.querySelector(sel);
         if (field) {
+            // Check if it's visible
+            if (field.offsetParent === null) continue;
+            
             field.value = textValue;
             field.dispatchEvent(new Event('input', { bubbles: true }));
             field.dispatchEvent(new Event('change', { bubbles: true }));
+            field.focus();
             DEBUG.log(`✅ Template applied to fallback field: ${sel}`);
-            applied = true;
+            return true;
+        }
+    }
+    
+    // If no textarea found, try to use the rich text editor
+    const richEditor = document.querySelector('[contenteditable="true"]');
+    if (richEditor) {
+        DEBUG.log('Found contenteditable editor');
+        
+        // Build HTML content
+        let htmlContent = '';
+        sections.forEach(section => {
+            if (section.header) {
+                htmlContent += `<h3>${section.header}</h3>`;
+            }
+            if (section.tasks.length > 0) {
+                htmlContent += '<ul class="task-list">';
+                section.tasks.forEach(task => {
+                    htmlContent += `<li><input type="checkbox" /> ${task}</li>`;
+                });
+                htmlContent += '</ul>';
+            }
+        });
+        
+        richEditor.innerHTML = htmlContent;
+        richEditor.dispatchEvent(new Event('input', { bubbles: true }));
+        richEditor.dispatchEvent(new Event('change', { bubbles: true }));
+        richEditor.focus();
+        DEBUG.log('✅ Template applied to contenteditable');
+        return true;
+    }
+    
+    DEBUG.log('⚠ No suitable editor field found for template');
+    return false;
+}
+
+// Prefill summary field
+function prefillSummary(summaryText) {
+    if (!summaryText) return;
+    
+    const summarySelectors = [
+        '#summary-field',
+        'input[name="summary"]',
+        '[data-testid="issue.fields.summary"]',
+        'input[id*="summary"]'
+    ];
+    
+    for (const selector of summarySelectors) {
+        const summaryField = document.querySelector(selector);
+        if (summaryField) {
+            summaryField.value = summaryText;
+            summaryField.dispatchEvent(new Event('input', { bubbles: true }));
+            summaryField.dispatchEvent(new Event('change', { bubbles: true }));
+            DEBUG.log(`✅ Summary prefilled: ${summaryText}`);
+            return;
+        }
+    }
+    
+    DEBUG.log('⚠ Summary field not found');
+}
+
+// Apply template from stored template object
+function applyStoredTemplate(template) {
+    DEBUG.log('Applying stored template:', template.name);
+    
+    // Prefill summary if provided
+    if (template.summary) {
+        prefillSummary(template.summary);
+    }
+    
+    // Parse content
+    const sections = parseTemplateContent(template.content);
+    DEBUG.log('Parsed sections:', sections.length);
+    
+    // Try different insertion methods
+    const success = tryAtlaskitInsertion(sections) || 
+                    tryProseMirrorInsertion(sections) ||
+                    insertTemplateFallback(sections);
+    
+    if (success) {
+        DEBUG.log('✅ Template applied successfully');
+    } else {
+        DEBUG.error('Failed to apply template');
+        alert('Could not insert template. Please try copying manually or check if you are on the issue create/edit page.');
+    }
+}
+
+// Try inserting using Atlaskit editor
+function tryAtlaskitInsertion(sections) {
+    // Try multiple selectors for Atlaskit editor
+    const editorSelectors = [
+        '#ak-editor-textarea',
+        '[data-testid="ak-editor-textarea"]',
+        '.ak-editor-content-area',
+        '[contenteditable="true"][role="textbox"]'
+    ];
+
+    let editor = null;
+    for (const selector of editorSelectors) {
+        editor = document.querySelector(selector);
+        if (editor) {
+            DEBUG.log(`Found Atlaskit editor with selector: ${selector}`);
             break;
         }
     }
-    if (!applied) DEBUG.log('❌ No suitable editor field found for template');
+
+    if (!editor) return false;
+
+    DEBUG.log('Trying Atlaskit insertion');
+
+    // Clear existing content
+    editor.innerHTML = '';
+
+    sections.forEach((section, sectionIndex) => {
+        // Add header if present
+        if (section.header) {
+            const headerNode = document.createElement('h3');
+            headerNode.textContent = section.header;
+            editor.appendChild(headerNode);
+        }
+
+        // Create task list container - using actionList like in legacy version
+        if (section.tasks.length > 0) {
+            const container = document.createElement('div');
+            container.setAttribute('data-node-type', 'actionList');
+            container.style.listStyle = 'none';
+            container.style.paddingLeft = '0';
+
+            section.tasks.forEach((task, taskIndex) => {
+                const item = document.createElement('div');
+                item.setAttribute('data-node-type', 'taskItem');
+                item.setAttribute('data-task-state', 'TODO');
+                item.innerHTML = `
+                    <span contenteditable="false" class="task-item-checkbox-wrap">
+                        <input type="checkbox"/>
+                    </span>
+                    <div data-component="content">
+                        <div class="task-item">${task}</div>
+                    </div>
+                `;
+                container.appendChild(item);
+            });
+
+            editor.appendChild(container);
+        }
+    });
+
+    // Trigger events
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    editor.dispatchEvent(new Event('change', { bubbles: true }));
+    editor.dispatchEvent(new Event('blur', { bubbles: true }));
+
+    DEBUG.log('✅ Template inserted via Atlaskit method');
+    return true;
 }
 
-// --------------------------
-// Apply template
-// --------------------------
-function applyTemplate(key) {
-    const template = TEMPLATES[key];
-    if (!template) return DEBUG.error(`Template key "${key}" not found.`);
+// Try inserting using ProseMirror (newer JIRA editor)
+function tryProseMirrorInsertion(sections) {
+    const pmEditor = document.querySelector('.ProseMirror, [class*="ProseMirror"], .ak-editor-content-area');
+    if (!pmEditor) return false;
 
-    prefillSummary(key);
+    DEBUG.log('Found ProseMirror editor');
 
-    const editorSelector = '#ak-editor-textarea, [data-testid="ak-editor-textarea"]';
-    const editor = document.querySelector(editorSelector);
-    if (editor) insertTemplate(template);
-    else insertTemplateFallback(template);
+    // Clear existing content
+    pmEditor.innerHTML = '';
+
+    sections.forEach(section => {
+        if (section.header) {
+            const header = document.createElement('h3');
+            header.textContent = section.header;
+            pmEditor.appendChild(header);
+        }
+
+        if (section.tasks.length > 0) {
+            // Create task list using actionList structure from legacy
+            const taskList = document.createElement('div');
+            taskList.setAttribute('data-node-type', 'actionList');
+
+            section.tasks.forEach(task => {
+                const taskItem = document.createElement('div');
+                taskItem.setAttribute('data-node-type', 'taskItem');
+                taskItem.setAttribute('data-task-state', 'TODO');
+                taskItem.innerHTML = `
+                    <span contenteditable="false" class="task-item-checkbox-wrap">
+                        <input type="checkbox"/>
+                    </span>
+                    <div data-component="content">
+                        <div class="task-item">${task}</div>
+                    </div>
+                `;
+                taskList.appendChild(taskItem);
+            });
+
+            pmEditor.appendChild(taskList);
+        }
+    });
+
+    pmEditor.dispatchEvent(new Event('input', { bubbles: true }));
+    pmEditor.focus();
+
+    DEBUG.log('✅ Template inserted into ProseMirror');
+    return true;
 }
 
-// --------------------------
-// Prefill summary field
-// --------------------------
-function prefillSummary(templateType) {
-    const summaryField = document.querySelector('#summary-field, input[name="summary"]');
-    if (!summaryField) return DEBUG.error('Summary field not found');
-
-    let summaryText = '';
-    switch(templateType) {
-        case 'template1':
-            summaryText = 'Opravit mereni';
-            break;
-        case 'template2':
-            summaryText = 'Nove mereni';
-            break;
-        case 'template3':
-            summaryText = 'Zmena v mereni';
-            break;
+// Load and show templates in modal
+function showTemplateModal() {
+    // Check if chrome.storage is available
+    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) {
+        DEBUG.error('Chrome storage API not available');
+        alert('Unable to access templates. Please reload the page and try again.');
+        return;
     }
 
-    summaryField.value = summaryText;
-    summaryField.dispatchEvent(new Event('input', { bubbles: true }));
-    summaryField.dispatchEvent(new Event('change', { bubbles: true }));
-    DEBUG.log(`✅ Summary prefilled: ${summaryText}`);
+    try {
+        chrome.storage.local.get(['jiraTemplates'], (result) => {
+            if (chrome.runtime.lastError) {
+                DEBUG.error('Error accessing storage:', chrome.runtime.lastError);
+                alert('Error loading templates. Please try again.');
+                return;
+            }
+
+            const templates = result.jiraTemplates || [];
+
+            if (templates.length === 0) {
+                alert('No templates found. Create templates in the extension popup first.');
+                return;
+            }
+
+            createTemplateModal(templates);
+        });
+    } catch (error) {
+        DEBUG.error('Failed to load templates:', error);
+        alert('Error loading templates. Please check if the extension is properly installed.');
+    }
 }
 
-// --------------------------
-// Modal with 3 template buttons
-// --------------------------
-function showTemplateModal() {
-    if (document.getElementById(CONFIG.MODAL_ID)) {
-        document.getElementById(CONFIG.MODAL_ID).style.display = 'flex';
-        return;
+// Create modal with template list
+function createTemplateModal(templates) {
+    // Remove existing modal if present
+    const existingModal = document.getElementById(CONFIG.MODAL_ID);
+    if (existingModal) {
+        existingModal.remove();
     }
 
     const modal = document.createElement('div');
     modal.id = CONFIG.MODAL_ID;
     modal.style.cssText = `
-        display: flex; position: fixed; top:0; left:0; right:0; bottom:0;
-        background-color: rgba(0,0,0,0.5); align-items:center; justify-content:center; z-index:999999;
+        display: flex;
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background-color: rgba(0,0,0,0.5);
+        align-items: center;
+        justify-content: center;
+        z-index: 999999;
     `;
 
+    const templateButtons = templates.map(template => `
+        <button 
+            class="template-option" 
+            data-template-id="${template.id}"
+            style="
+                padding: 12px 16px;
+                margin: 6px 0;
+                background: white;
+                border: 1px solid #ddd;
+                border-radius: 4px;
+                cursor: pointer;
+                text-align: left;
+                width: 100%;
+                transition: background 0.2s;
+            "
+            onmouseover="this.style.background='#f4f5f7'"
+            onmouseout="this.style.background='white'"
+        >
+            <div style="font-weight: 600; margin-bottom: 4px;">${template.name}</div>
+            <div style="font-size: 12px; color: #6b778c;">${template.category}</div>
+            ${template.summary ? `<div style="font-size: 11px; color: #8993a4; margin-top: 4px;">Summary: ${template.summary}</div>` : ''}
+        </button>
+    `).join('');
+
     modal.innerHTML = `
-        <div style="background:white; border-radius:12px; padding:20px; width:450px; max-height:80vh; overflow:auto; display:flex; flex-direction:column; gap:10px;">
-            <h2>Insert Template</h2>
-            <button data-template="template1">Template 1 - Error Diagnose</button>
-            <button data-template="template2">Template 2 - New Measurement Request</button>
-            <button data-template="template3">Template 3 - Update Template</button>
-            <button id="jira-modal-close" style="margin-top:20px;">Cancel</button>
+        <div style="
+            background: white;
+            border-radius: 12px;
+            padding: 20px;
+            width: 450px;
+            max-height: 80vh;
+            overflow: auto;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        ">
+            <h2 style="margin-bottom: 16px; color: #172b4d;">Select Template</h2>
+            <div style="margin-bottom: 12px;">
+                ${templateButtons}
+            </div>
+            <button 
+                id="jira-modal-close" 
+                style="
+                    width: 100%;
+                    padding: 10px;
+                    margin-top: 12px;
+                    background: #f4f5f7;
+                    border: 1px solid #ddd;
+                    border-radius: 4px;
+                    cursor: pointer;
+                "
+            >Cancel</button>
         </div>
     `;
 
     document.body.appendChild(modal);
 
-    modal.querySelectorAll('button[data-template]').forEach(btn => {
+    // Add click handlers for template buttons
+    modal.querySelectorAll('.template-option').forEach(btn => {
         btn.addEventListener('click', () => {
-            const key = btn.getAttribute('data-template');
-            applyTemplate(key);
-            closeTemplateModal();
+            const templateId = btn.getAttribute('data-template-id');
+            const template = templates.find(t => t.id === templateId);
+            if (template) {
+                applyStoredTemplate(template);
+                
+                // Increment usage count
+                template.usageCount = (template.usageCount || 0) + 1;
+                chrome.storage.local.set({ jiraTemplates: templates });
+                
+                closeTemplateModal();
+            }
         });
     });
 
-    
     modal.querySelector('#jira-modal-close').addEventListener('click', closeTemplateModal);
+    
+    // Close on background click
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) {
+            closeTemplateModal();
+        }
+    });
 }
 
-// --------------------------
 // Close modal
-// --------------------------
 function closeTemplateModal() {
     const modal = document.getElementById(CONFIG.MODAL_ID);
-    if (modal) modal.style.display = 'none';
+    if (modal) modal.remove();
 }
 
-// --------------------------
 // Inject floating template button
-// --------------------------
 function injectTemplateButton() {
-    if (document.getElementById(CONFIG.TEMPLATE_BTN_ID)) return;
+    // Remove existing button if present
+    const existingBtn = document.getElementById(CONFIG.TEMPLATE_BTN_ID);
+    if (existingBtn) {
+        existingBtn.remove();
+    }
 
     const btn = document.createElement('button');
     btn.id = CONFIG.TEMPLATE_BTN_ID;
     btn.innerHTML = `📋 Templates`;
     btn.style.cssText = `
-        position: fixed; bottom: 30px; right: 30px; z-index: 999999;
-        padding: 12px 20px; background: #667eea; color: white;
-        border: none; border-radius: 50px; cursor: pointer; font-size: 14px;
+        position: fixed !important;
+        bottom: 30px !important;
+        right: 30px !important;
+        z-index: 2147483647 !important;
+        padding: 12px 20px !important;
+        background: #667eea !important;
+        color: white !important;
+        border: none !important;
+        border-radius: 50px !important;
+        cursor: pointer !important;
+        font-size: 14px !important;
+        font-weight: 500 !important;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.15) !important;
+        transition: all 0.2s !important;
+        pointer-events: auto !important;
+        opacity: 1 !important;
+        visibility: visible !important;
+        display: block !important;
     `;
-    btn.addEventListener('click', () => {
-        DEBUG.log('Template button clicked');
+
+    // Add click handler with event capturing to ensure it fires
+    btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        DEBUG.log('Template button clicked - event captured');
         showTemplateModal();
+    }, true);
+
+    // Add hover effects
+    btn.addEventListener('mouseenter', () => {
+        btn.style.transform = 'scale(1.05)';
+        btn.style.boxShadow = '0 6px 16px rgba(0,0,0,0.2)';
+        btn.style.background = '#764ba2';
     });
+
+    btn.addEventListener('mouseleave', () => {
+        btn.style.transform = 'scale(1)';
+        btn.style.boxShadow = '0 4px 12px rgba(0,0,0,0.15)';
+        btn.style.background = '#667eea';
+    });
+
+    // Add to body
     document.body.appendChild(btn);
-    DEBUG.log('✅ Template button injected');
+
+    // Verify button is clickable
+    setTimeout(() => {
+        const testBtn = document.getElementById(CONFIG.TEMPLATE_BTN_ID);
+        if (testBtn) {
+            DEBUG.log('✅ Template button injected and verified');
+            // Force button to top layer
+            testBtn.style.zIndex = '2147483647';
+        } else {
+            DEBUG.error('Template button not found after injection');
+        }
+    }, 100);
 }
 
-// --------------------------
 // Initialize extension
-// --------------------------
 function initializeExtension() {
     if (isInitialized) return;
     DEBUG.log('🚀 Initializing extension...');
@@ -276,9 +626,7 @@ function initializeExtension() {
     isInitialized = true;
 }
 
-// --------------------------
 // URL change detection
-// --------------------------
 let lastUrl = location.href;
 const observer = new MutationObserver(() => {
     if (location.href !== lastUrl) {
@@ -289,18 +637,14 @@ const observer = new MutationObserver(() => {
 });
 observer.observe(document, { subtree: true, childList: true });
 
-// --------------------------
 // Run
-// --------------------------
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initializeExtension);
 } else {
     setTimeout(initializeExtension, 500);
 }
 
-// --------------------------
 // Keyboard shortcut: Ctrl+Shift+T opens template modal
-// --------------------------
 document.addEventListener('keydown', e => {
     if (e.ctrlKey && e.shiftKey && e.key.toUpperCase() === 'T') {
         DEBUG.log('⌨️ Ctrl+Shift+T pressed — opening template modal');
@@ -308,18 +652,31 @@ document.addEventListener('keydown', e => {
     }
 });
 
-// --------------------------
 // Message listener (from popup/background)
-chrome.runtime.onMessage.addListener((req, sender, sendResponse) => {
-    DEBUG.log('📨 Message received:', req);
-    if (req.action === 'forceInit') {
-        initializeExtension();
-        sendResponse({ status: 'initializing' });
+if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
+    chrome.runtime.onMessage.addListener((req, sender, sendResponse) => {
+        DEBUG.log('📨 Message received:', req);
+
+        // Respond to ping requests to verify content script is loaded
+        if (req.action === 'ping') {
+            sendResponse({ status: 'pong' });
+            return true;
+        }
+
+        if (req.action === 'forceInit') {
+            initializeExtension();
+            sendResponse({ status: 'initializing' });
+            return true;
+        }
+
+        if (req.action === 'applyStoredTemplate' && req.template) {
+            applyStoredTemplate(req.template);
+            sendResponse({ status: 'template applied' });
+            return true;
+        }
+
         return true;
-    }
-    if (req.action === 'applyTemplate' && req.templateKey) {
-        applyTemplate(req.templateKey);
-        sendResponse({ status: 'template applied' });
-        return true;
-    }
-});
+    });
+} else {
+    DEBUG.error('Chrome runtime messaging not available');
+}

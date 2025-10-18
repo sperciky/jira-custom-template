@@ -2,98 +2,143 @@
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>JIRA Template Manager</title>
-    <link rel="stylesheet" href="popup.css">
+    <title>JIRA Templates</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            width: 320px;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+        
+        .header {
+            padding: 16px;
+            text-align: center;
+            border-bottom: 1px solid rgba(255,255,255,0.2);
+        }
+        
+        .header h1 {
+            font-size: 18px;
+            font-weight: 600;
+        }
+        
+        .templates-list {
+            max-height: 400px;
+            overflow-y: auto;
+        }
+        
+        .template-item {
+            padding: 12px 16px;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        
+        .template-item:hover {
+            background: rgba(255,255,255,0.1);
+        }
+        
+        .template-name {
+            font-weight: 500;
+            font-size: 14px;
+            margin-bottom: 4px;
+        }
+        
+        .template-category {
+            font-size: 11px;
+            opacity: 0.8;
+        }
+        
+        .template-summary {
+            font-size: 11px;
+            opacity: 0.7;
+            margin-top: 4px;
+            font-style: italic;
+        }
+        
+        .footer {
+            padding: 12px 16px;
+            border-top: 1px solid rgba(255,255,255,0.2);
+            display: flex;
+            gap: 8px;
+        }
+        
+        .btn {
+            flex: 1;
+            padding: 8px 12px;
+            border: 1px solid white;
+            background: rgba(255,255,255,0.1);
+            color: white;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 12px;
+            transition: all 0.2s;
+        }
+        
+        .btn:hover {
+            background: rgba(255,255,255,0.2);
+        }
+        
+        .empty-state {
+            padding: 40px 20px;
+            text-align: center;
+        }
+        
+        .empty-state-icon {
+            font-size: 48px;
+            margin-bottom: 12px;
+            opacity: 0.5;
+        }
+        
+        .empty-state-text {
+            font-size: 13px;
+            opacity: 0.8;
+            margin-bottom: 16px;
+        }
+        
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        
+        ::-webkit-scrollbar-track {
+            background: rgba(255,255,255,0.1);
+        }
+        
+        ::-webkit-scrollbar-thumb {
+            background: rgba(255,255,255,0.3);
+            border-radius: 3px;
+        }
+        
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(255,255,255,0.5);
+        }
+        
+        .loading {
+            padding: 40px 20px;
+            text-align: center;
+            font-size: 13px;
+            opacity: 0.8;
+        }
+    </style>
 </head>
 <body>
-    <div class="popup-container">
-        <header class="popup-header">
-            <div class="header-content">
-                <h1>📋 JIRA Templates</h1>
-                <span class="version">v1.0.0</span>
-            </div>
-        </header>
-        
-        <div class="popup-body">
-            <!-- Quick Stats -->
-            <div class="stats-section">
-                <div class="stat-card">
-                    <div class="stat-value" id="template-count">0</div>
-                    <div class="stat-label">Templates</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-value" id="usage-count">0</div>
-                    <div class="stat-label">Used</div>
-                </div>
-            </div>
-            
-            <!-- Quick Actions -->
-            <div class="quick-actions">
-                <button id="create-template" class="action-btn primary">
-                    <span class="btn-icon">➕</span>
-                    Create Template
-                </button>
-                <button id="manage-templates" class="action-btn">
-                    <span class="btn-icon">⚙️</span>
-                    Manage
-                </button>
-            </div>
-            
-            <!-- Template List Preview -->
-            <div class="template-section">
-                <h2>Recent Templates</h2>
-                <div id="template-list" class="template-list">
-                    <div class="loading">Loading templates...</div>
-                </div>
-            </div>
-            
-            <!-- Template Editor (Hidden by default) -->
-            <div id="template-editor" class="template-editor" style="display: none;">
-                <h2 id="editor-title">Create New Template</h2>
-                <form id="template-form">
-                    <div class="form-group">
-                        <label for="template-name">Template Name</label>
-                        <input type="text" id="template-name" placeholder="e.g., Bug Report" required>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label for="template-category">Category</label>
-                        <select id="template-category">
-                            <option value="General">General</option>
-                            <option value="Development">Development</option>
-                            <option value="Testing">Testing</option>
-                            <option value="DevOps">DevOps</option>
-                            <option value="Product">Product</option>
-                            <option value="Support">Support</option>
-                        </select>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label for="template-content">
-                            Template Content
-                            <span class="help-text">Use - [ ] for checkboxes</span>
-                        </label>
-                        <textarea id="template-content" rows="10" placeholder="## Section Title&#10;- [ ] Checkbox item&#10;- [ ] Another item" required></textarea>
-                    </div>
-                    
-                    <div class="form-actions">
-                        <button type="button" id="cancel-edit" class="btn secondary">Cancel</button>
-                        <button type="submit" class="btn primary">Save Template</button>
-                    </div>
-                </form>
-            </div>
-        </div>
-        
-        <footer class="popup-footer">
-            <button id="debug-inject" style="background: #ff5630; color: white; border: none; padding: 5px 10px; border-radius: 3px; cursor: pointer; margin-right: 10px;">
-                🔧 Force Inject
-            </button>
-            <a href="#" id="help-link">Help</a>
-            <span class="separator">•</span>
-            <a href="#" id="feedback-link">Feedback</a>
-            <span class="separator">•</span>
-            <a href="#" id="github-link">GitHub</a>
-        </footer>
+    <div class="header">
+        <h1>📋 JIRA Templates</h1>
+    </div>
+    
+    <div id="templates-container" class="templates-list">
+        <div class="loading">Loading templates...</div>
+    </div>
+    
+    <div class="footer">
+        <button class="btn" id="manage-btn">⚙️ Manage</button>
+        <button class="btn" id="refresh-btn">🔄 Refresh</button>
     </div>
     
     <script src="popup.js"></script>

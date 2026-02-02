@@ -32,60 +32,112 @@ const CONFIG = {
 };
 let isInitialized = false;
 
-// Parse template content to sections
+// Parse template content to sections with mixed content support
 function parseTemplateContent(content) {
     const lines = content.split('\n');
     const sections = [];
-    let currentSection = { header: '', tasks: [] };
-    
+    let currentSection = { header: '', headerLevel: 3, items: [] };
+
     lines.forEach(line => {
+        // Keep original line for empty lines
+        if (line === '' || line.trim() === '') {
+            currentSection.items.push({ type: 'empty', content: '' });
+            return;
+        }
+
         const trimmed = line.trim();
-        
-        // Check if it's a header (starts with ## or #)
-        if (trimmed.match(/^#{1,3}\s*/)) {
+
+        // Check for new heading syntax #1#, #2#, #3#, etc.
+        const numberedHeadingMatch = trimmed.match(/^#(\d)#\s*(.*)/);
+        if (numberedHeadingMatch) {
             // Save previous section if it has content
-            if (currentSection.tasks.length > 0 || currentSection.header) {
+            if (currentSection.items.length > 0 || currentSection.header) {
                 sections.push(currentSection);
             }
-            // Start new section
+            // Start new section with specified heading level
+            const level = parseInt(numberedHeadingMatch[1]);
             currentSection = {
-                header: trimmed.replace(/^#{1,3}\s*/, '').trim(),
-                tasks: []
+                header: numberedHeadingMatch[2].trim(),
+                headerLevel: Math.min(Math.max(level, 1), 6), // Clamp between 1-6
+                items: []
             };
         }
-        // Check if it's a checkbox item with or without spaces: - [] or - [ ]
-        else if (trimmed.match(/^-\s*\[\s*\]/)) {
-            const task = trimmed.replace(/^-\s*\[\s*\]\s*/, '').trim();
-            if (task) {
-                currentSection.tasks.push(task);
+        // Check if it's a classic markdown header (starts with ## or #)
+        else if (trimmed.match(/^#{1,6}\s*/)) {
+            // Save previous section if it has content
+            if (currentSection.items.length > 0 || currentSection.header) {
+                sections.push(currentSection);
+            }
+            // Count the number of # to determine level
+            const hashCount = trimmed.match(/^#+/)[0].length;
+            // Start new section
+            currentSection = {
+                header: trimmed.replace(/^#+\s*/, '').trim(),
+                headerLevel: Math.min(hashCount, 6), // Max h6
+                items: []
+            };
+        }
+        // Check if line contains checkbox markers [] or [ ]
+        else if (line.includes('[]') || line.includes('[ ]')) {
+            // Remove the checkbox marker and any leading dash
+            let taskText = line
+                .replace(/^[\s-]*\[\s*\]/g, '') // Remove leading dash and checkbox
+                .replace(/\[\s*\]/g, '') // Remove any other checkbox markers
+                .trim();
+
+            if (taskText) {
+                currentSection.items.push({
+                    type: 'checkbox',
+                    content: taskText
+                });
             }
         }
-        // Regular text line (add as task if non-empty and starts with -)
-        else if (trimmed && trimmed.startsWith('-')) {
-            const task = trimmed.replace(/^-\s*/, '').trim();
-            if (task) {
-                currentSection.tasks.push(task);
+        // Regular text line (no checkbox)
+        else {
+            // Remove leading dash if present but keep the text
+            let text = trimmed;
+            if (text.startsWith('-')) {
+                text = text.substring(1).trim();
             }
-        }
-        // Non-empty line that's not a header or list item - add to current section
-        else if (trimmed && currentSection) {
-            currentSection.tasks.push(trimmed);
+
+            if (text) {
+                currentSection.items.push({
+                    type: 'text',
+                    content: text
+                });
+            }
         }
     });
-    
+
     // Add the last section
-    if (currentSection.tasks.length > 0 || currentSection.header) {
+    if (currentSection.items.length > 0 || currentSection.header) {
         sections.push(currentSection);
     }
-    
+
     // If no sections were parsed, create one from all lines
     if (sections.length === 0 && content.trim()) {
+        const items = [];
+        lines.forEach(line => {
+            if (line === '' || line.trim() === '') {
+                items.push({ type: 'empty', content: '' });
+            } else if (line.includes('[]') || line.includes('[ ]')) {
+                let taskText = line
+                    .replace(/^[\s-]*\[\s*\]/g, '')
+                    .replace(/\[\s*\]/g, '')
+                    .trim();
+                if (taskText) {
+                    items.push({ type: 'checkbox', content: taskText });
+                }
+            } else {
+                items.push({ type: 'text', content: line.trim() });
+            }
+        });
         sections.push({
             header: '',
-            tasks: lines.filter(l => l.trim()).map(l => l.trim())
+            items: items
         });
     }
-    
+
     DEBUG.log('Parsed sections:', sections);
     return sections;
 }
@@ -104,53 +156,88 @@ function insertTemplate(sections) {
     editor.innerHTML = '';
 
     sections.forEach((section, sectionIndex) => {
-        // Add header if present
+        // Add header if present with appropriate level
         if (section.header) {
-            const headerNode = document.createElement('h3');
-            headerNode.style.cssText = 'margin-top: 16px; margin-bottom: 8px; font-weight: 600;';
+            const headerTag = `h${section.headerLevel || 3}`;
+            const headerNode = document.createElement(headerTag);
+            // Adjust styling based on heading level
+            const fontSize = {
+                1: '24px', 2: '20px', 3: '18px',
+                4: '16px', 5: '14px', 6: '12px'
+            };
+            const marginTop = section.headerLevel <= 2 ? '20px' : '16px';
+            const marginBottom = section.headerLevel <= 2 ? '12px' : '8px';
+
+            headerNode.style.cssText = `margin-top: ${marginTop}; margin-bottom: ${marginBottom}; font-weight: 600; font-size: ${fontSize[section.headerLevel || 3]};`;
             headerNode.textContent = section.header;
             editor.appendChild(headerNode);
         }
 
-        // Create task list container for this section - using actionList like in legacy version
-        if (section.tasks.length > 0) {
-            const container = document.createElement('div');
-            container.setAttribute('data-node-type', 'actionList');
-            container.style.listStyle = 'none';
-            container.style.paddingLeft = '0';
+        // Process items in the section
+        if (section.items && section.items.length > 0) {
+            let checkboxContainer = null;
 
-            section.tasks.forEach((task, taskIndex) => {
-                const item = document.createElement('div');
-                item.setAttribute('data-node-type', 'taskItem');
-                item.setAttribute('data-task-state', 'TODO');
+            section.items.forEach((item) => {
+                if (item.type === 'checkbox') {
+                    // Create checkbox container if needed
+                    if (!checkboxContainer) {
+                        checkboxContainer = document.createElement('div');
+                        checkboxContainer.setAttribute('data-node-type', 'actionList');
+                        checkboxContainer.style.listStyle = 'none';
+                        checkboxContainer.style.paddingLeft = '0';
+                        editor.appendChild(checkboxContainer);
+                    }
 
-                // Create the checkbox wrapper - matching legacy structure
-                const checkboxWrap = document.createElement('span');
-                checkboxWrap.setAttribute('contenteditable', 'false');
-                checkboxWrap.className = 'task-item-checkbox-wrap';
+                    const taskItem = document.createElement('div');
+                    taskItem.setAttribute('data-node-type', 'taskItem');
+                    taskItem.setAttribute('data-task-state', 'TODO');
 
-                const checkbox = document.createElement('input');
-                checkbox.type = 'checkbox';
+                    // Create the checkbox wrapper
+                    const checkboxWrap = document.createElement('span');
+                    checkboxWrap.setAttribute('contenteditable', 'false');
+                    checkboxWrap.className = 'task-item-checkbox-wrap';
 
-                checkboxWrap.appendChild(checkbox);
+                    const checkbox = document.createElement('input');
+                    checkbox.type = 'checkbox';
+                    checkboxWrap.appendChild(checkbox);
 
-                // Create task content wrapper
-                const contentWrapper = document.createElement('div');
-                contentWrapper.setAttribute('data-component', 'content');
+                    // Create task content wrapper
+                    const contentWrapper = document.createElement('div');
+                    contentWrapper.setAttribute('data-component', 'content');
 
-                const taskDiv = document.createElement('div');
-                taskDiv.className = 'task-item';
-                taskDiv.textContent = task;
+                    const taskDiv = document.createElement('div');
+                    taskDiv.className = 'task-item';
+                    taskDiv.textContent = item.content;
 
-                contentWrapper.appendChild(taskDiv);
+                    contentWrapper.appendChild(taskDiv);
 
-                // Build the complete item structure
-                item.appendChild(checkboxWrap);
-                item.appendChild(contentWrapper);
-                container.appendChild(item);
+                    // Build the complete item structure
+                    taskItem.appendChild(checkboxWrap);
+                    taskItem.appendChild(contentWrapper);
+                    checkboxContainer.appendChild(taskItem);
+                }
+                else if (item.type === 'text') {
+                    // End checkbox container if we have one
+                    checkboxContainer = null;
+
+                    // Add regular text as paragraph
+                    const textNode = document.createElement('p');
+                    textNode.textContent = item.content;
+                    textNode.style.cssText = 'margin: 8px 0;';
+                    editor.appendChild(textNode);
+                }
+                else if (item.type === 'empty') {
+                    // End checkbox container if we have one
+                    checkboxContainer = null;
+
+                    // For empty lines, use a single space in a paragraph to create proper spacing
+                    // Don't use <br> as it might create double spacing
+                    const spacer = document.createElement('p');
+                    spacer.innerHTML = '&nbsp;'; // Non-breaking space
+                    spacer.style.cssText = 'margin: 0; padding: 0; height: 0.5em;';
+                    editor.appendChild(spacer);
+                }
             });
-
-            editor.appendChild(container);
         }
     });
 
@@ -166,27 +253,40 @@ function insertTemplate(sections) {
 // Fallback for classic textarea or when Atlaskit doesn't work properly
 function insertTemplateFallback(sections) {
     DEBUG.log('Using fallback insertion method');
-    
+
     const fallbackSelectors = [
-        '[name="description"]', 
-        '#description', 
+        '[name="description"]',
+        '#description',
         'textarea[aria-label*="Description"]',
-        '.aui-field-wikiedit', 
+        '.aui-field-wikiedit',
         '[data-testid="issue.fields.description"]',
         'textarea'
     ];
 
-    // Build markdown-style text
-    const textValue = sections.map(s => {
-        let sectionText = '';
+    // Build markdown-style text with mixed content support
+    const textLines = [];
+
+    sections.forEach(s => {
         if (s.header) {
-            sectionText = `h3. ${s.header}\n\n`;
+            // Use appropriate JIRA wiki markup for heading level
+            const jiraHeading = `h${s.headerLevel || 3}. ${s.header}`;
+            textLines.push(jiraHeading);
+            textLines.push(''); // Single empty line after header
         }
-        if (s.tasks.length > 0) {
-            sectionText += s.tasks.map(t => `* [ ] ${t}`).join('\n');
+        if (s.items && s.items.length > 0) {
+            s.items.forEach(item => {
+                if (item.type === 'checkbox') {
+                    textLines.push(`* [ ] ${item.content}`);
+                } else if (item.type === 'text') {
+                    textLines.push(item.content);
+                } else if (item.type === 'empty') {
+                    textLines.push(''); // Single empty line
+                }
+            });
         }
-        return sectionText;
-    }).join('\n\n');
+    });
+
+    const textValue = textLines.join('\n');
 
     DEBUG.log('Fallback text to insert:', textValue.substring(0, 100) + '...');
 
@@ -196,7 +296,7 @@ function insertTemplateFallback(sections) {
         if (field) {
             // Check if it's visible
             if (field.offsetParent === null) continue;
-            
+
             field.value = textValue;
             field.dispatchEvent(new Event('input', { bubbles: true }));
             field.dispatchEvent(new Event('change', { bubbles: true }));
@@ -205,27 +305,47 @@ function insertTemplateFallback(sections) {
             return true;
         }
     }
-    
+
     // If no textarea found, try to use the rich text editor
     const richEditor = document.querySelector('[contenteditable="true"]');
     if (richEditor) {
         DEBUG.log('Found contenteditable editor');
-        
-        // Build HTML content
+
+        // Build HTML content with mixed content support
         let htmlContent = '';
         sections.forEach(section => {
             if (section.header) {
-                htmlContent += `<h3>${section.header}</h3>`;
+                const headerTag = `h${section.headerLevel || 3}`;
+                htmlContent += `<${headerTag}>${section.header}</${headerTag}>`;
             }
-            if (section.tasks.length > 0) {
-                htmlContent += '<ul class="task-list">';
-                section.tasks.forEach(task => {
-                    htmlContent += `<li><input type="checkbox" /> ${task}</li>`;
+            if (section.items && section.items.length > 0) {
+                let inTaskList = false;
+                section.items.forEach(item => {
+                    if (item.type === 'checkbox') {
+                        if (!inTaskList) {
+                            htmlContent += '<ul class="task-list">';
+                            inTaskList = true;
+                        }
+                        htmlContent += `<li><input type="checkbox" /> ${item.content}</li>`;
+                    } else {
+                        if (inTaskList) {
+                            htmlContent += '</ul>';
+                            inTaskList = false;
+                        }
+                        if (item.type === 'text') {
+                            htmlContent += `<p>${item.content}</p>`;
+                        } else if (item.type === 'empty') {
+                            // Skip empty lines in HTML - paragraph spacing is sufficient
+                            // Adding <br/> would create double spacing
+                        }
+                    }
                 });
-                htmlContent += '</ul>';
+                if (inTaskList) {
+                    htmlContent += '</ul>';
+                }
             }
         });
-        
+
         richEditor.innerHTML = htmlContent;
         richEditor.dispatchEvent(new Event('input', { bubbles: true }));
         richEditor.dispatchEvent(new Event('change', { bubbles: true }));
@@ -233,7 +353,7 @@ function insertTemplateFallback(sections) {
         DEBUG.log('✅ Template applied to contenteditable');
         return true;
     }
-    
+
     DEBUG.log('⚠ No suitable editor field found for template');
     return false;
 }
@@ -316,36 +436,52 @@ function tryAtlaskitInsertion(sections) {
     editor.innerHTML = '';
 
     sections.forEach((section, sectionIndex) => {
-        // Add header if present
+        // Add header if present with appropriate level
         if (section.header) {
-            const headerNode = document.createElement('h3');
+            const headerTag = `h${section.headerLevel || 3}`;
+            const headerNode = document.createElement(headerTag);
             headerNode.textContent = section.header;
             editor.appendChild(headerNode);
         }
 
-        // Create task list container - using actionList like in legacy version
-        if (section.tasks.length > 0) {
-            const container = document.createElement('div');
-            container.setAttribute('data-node-type', 'actionList');
-            container.style.listStyle = 'none';
-            container.style.paddingLeft = '0';
+        // Process items with mixed content support
+        if (section.items && section.items.length > 0) {
+            let checkboxContainer = null;
 
-            section.tasks.forEach((task, taskIndex) => {
-                const item = document.createElement('div');
-                item.setAttribute('data-node-type', 'taskItem');
-                item.setAttribute('data-task-state', 'TODO');
-                item.innerHTML = `
-                    <span contenteditable="false" class="task-item-checkbox-wrap">
-                        <input type="checkbox"/>
-                    </span>
-                    <div data-component="content">
-                        <div class="task-item">${task}</div>
-                    </div>
-                `;
-                container.appendChild(item);
+            section.items.forEach(item => {
+                if (item.type === 'checkbox') {
+                    // Create or reuse checkbox container
+                    if (!checkboxContainer) {
+                        checkboxContainer = document.createElement('div');
+                        checkboxContainer.setAttribute('data-node-type', 'actionList');
+                        checkboxContainer.style.listStyle = 'none';
+                        checkboxContainer.style.paddingLeft = '0';
+                        editor.appendChild(checkboxContainer);
+                    }
+
+                    const taskItem = document.createElement('div');
+                    taskItem.setAttribute('data-node-type', 'taskItem');
+                    taskItem.setAttribute('data-task-state', 'TODO');
+                    taskItem.innerHTML = `
+                        <span contenteditable="false" class="task-item-checkbox-wrap">
+                            <input type="checkbox"/>
+                        </span>
+                        <div data-component="content">
+                            <div class="task-item">${item.content}</div>
+                        </div>
+                    `;
+                    checkboxContainer.appendChild(taskItem);
+                } else if (item.type === 'text') {
+                    checkboxContainer = null; // End checkbox container
+                    const textNode = document.createElement('p');
+                    textNode.textContent = item.content;
+                    editor.appendChild(textNode);
+                } else if (item.type === 'empty') {
+                    checkboxContainer = null; // End checkbox container
+                    // Don't add anything for empty lines - let natural spacing work
+                    // This prevents double spacing
+                }
             });
-
-            editor.appendChild(container);
         }
     });
 
@@ -370,32 +506,46 @@ function tryProseMirrorInsertion(sections) {
 
     sections.forEach(section => {
         if (section.header) {
-            const header = document.createElement('h3');
+            const headerTag = `h${section.headerLevel || 3}`;
+            const header = document.createElement(headerTag);
             header.textContent = section.header;
             pmEditor.appendChild(header);
         }
 
-        if (section.tasks.length > 0) {
-            // Create task list using actionList structure from legacy
-            const taskList = document.createElement('div');
-            taskList.setAttribute('data-node-type', 'actionList');
+        if (section.items && section.items.length > 0) {
+            let taskList = null;
 
-            section.tasks.forEach(task => {
-                const taskItem = document.createElement('div');
-                taskItem.setAttribute('data-node-type', 'taskItem');
-                taskItem.setAttribute('data-task-state', 'TODO');
-                taskItem.innerHTML = `
-                    <span contenteditable="false" class="task-item-checkbox-wrap">
-                        <input type="checkbox"/>
-                    </span>
-                    <div data-component="content">
-                        <div class="task-item">${task}</div>
-                    </div>
-                `;
-                taskList.appendChild(taskItem);
+            section.items.forEach(item => {
+                if (item.type === 'checkbox') {
+                    // Create task list if needed
+                    if (!taskList) {
+                        taskList = document.createElement('div');
+                        taskList.setAttribute('data-node-type', 'actionList');
+                        pmEditor.appendChild(taskList);
+                    }
+
+                    const taskItem = document.createElement('div');
+                    taskItem.setAttribute('data-node-type', 'taskItem');
+                    taskItem.setAttribute('data-task-state', 'TODO');
+                    taskItem.innerHTML = `
+                        <span contenteditable="false" class="task-item-checkbox-wrap">
+                            <input type="checkbox"/>
+                        </span>
+                        <div data-component="content">
+                            <div class="task-item">${item.content}</div>
+                        </div>
+                    `;
+                    taskList.appendChild(taskItem);
+                } else if (item.type === 'text') {
+                    taskList = null; // End task list
+                    const textNode = document.createElement('p');
+                    textNode.textContent = item.content;
+                    pmEditor.appendChild(textNode);
+                } else if (item.type === 'empty') {
+                    taskList = null; // End task list
+                    // Skip empty lines - natural spacing between elements is sufficient
+                }
             });
-
-            pmEditor.appendChild(taskList);
         }
     });
 
